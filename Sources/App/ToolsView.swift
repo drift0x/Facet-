@@ -64,6 +64,13 @@ struct ToolsView: View {
                             title: L("Call Recording Tones"),
                             detail: L("Silence the disclosure beeps"))
                 }
+                NavigationLink {
+                    PasscodeThemeTool()
+                } label: {
+                    ToolRow(icon: "number.circle", tint: .cyan,
+                            title: L("Passcode Theme"),
+                            detail: L("Customize lock screen keypad glyphs"))
+                }
             }
 
             Section {
