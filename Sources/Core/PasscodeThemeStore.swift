@@ -90,11 +90,28 @@ final class PasscodeThemeStore {
     private var resolvedCacheDir: String?
     private(set) var lastDiscoveryError: String?
 
+    /// Grants the process access to the mobile Library subtree. The per-folder
+    /// fid grant can be refused for cache folders, so we grant the Library root
+    /// (the route PlistStore/IconTheme use) and let the process-wide sandbox
+    /// extension cover everything beneath it. After this, plain Foundation file
+    /// calls on the cache work.
+    @discardableResult
+    func ensureAccess(log: (String) -> Void = { _ in }) -> Bool {
+        if Hotd0g.hasTokenCoverage(for: Self.libraryRoot) { return true }
+        do {
+            try Hotd0g.grant(Self.libraryRoot)
+            log("grant ok: \(Self.libraryRoot)")
+            return true
+        } catch {
+            lastDiscoveryError = error.localizedDescription
+            FacetLog.shared.append("[passcode] grant Library failed: \(error.localizedDescription)")
+            return false
+        }
+    }
+
     var cacheDir: String? {
         if let dir = resolvedCacheDir { return dir }
-        // Same grant root PlistStore uses; fall back to Caches itself.
-        try? Hotd0g.grant(Self.libraryRoot)
-        try? Hotd0g.grant(Self.cacheBases[0])
+        guard ensureAccess() else { return nil }
 
         var errors: [String] = []
         for base in Self.cacheBases {
@@ -104,7 +121,6 @@ final class PasscodeThemeStore {
                     .sorted { Self.version(of: $0) > Self.version(of: $1) }
                 if let best = matches.first {
                     let dir = base + "/" + best
-                    try? Hotd0g.grant(dir)
                     resolvedCacheDir = dir
                     lastDiscoveryError = nil
                     FacetLog.shared.append("[passcode] found cache: \(dir) (\(matches.joined(separator: ", ")))")
@@ -157,17 +173,14 @@ final class PasscodeThemeStore {
 
     func currentImage(for key: PasscodeKey) -> UIImage? {
         guard let dir = cacheDir, let name = glyphFiles()[key.digit]?.first else { return nil }
-        guard let data = (try? Hotd0g.readOptional(dir + "/" + name)) ?? nil else { return nil }
-        return UIImage(data: data)
+        return UIImage(contentsOfFile: dir + "/" + name)
     }
 
     func currentImages() -> [Int: UIImage] {
         guard let dir = cacheDir else { return [:] }
         var result: [Int: UIImage] = [:]
         for (digit, names) in glyphFiles() {
-            if let name = names.first,
-               let data = (try? Hotd0g.readOptional(dir + "/" + name)) ?? nil,
-               let img = UIImage(data: data) {
+            if let name = names.first, let img = UIImage(contentsOfFile: dir + "/" + name) {
                 result[digit] = img
             }
         }
@@ -193,7 +206,7 @@ final class PasscodeThemeStore {
         var count = 0
         for names in glyphFiles().values {
             for name in names {
-                if let data = try Hotd0g.readOptional(dir + "/" + name) {
+                if let data = try? Data(contentsOf: URL(fileURLWithPath: dir + "/" + name)) {
                     try data.write(to: url.appendingPathComponent(name), options: .atomic)
                     count += 1
                 }
@@ -207,10 +220,11 @@ final class PasscodeThemeStore {
         guard let dir = cacheDir else { throw noCacheError("restore") }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: backupURL.path)) ?? []
         guard !names.isEmpty else { throw PasscodeThemeError.io("no backup found") }
+        guard ensureAccess(log: log) else { throw noCacheError("restore") }
         var count = 0
         for name in names where name.lowercased().hasSuffix(".png") {
             let data = try Data(contentsOf: backupURL.appendingPathComponent(name))
-            try Hotd0g.writeCreating(dir + "/" + name, data)
+            try writeGlyph(data, to: dir + "/" + name)
             count += 1
         }
         log("restored \(count) glyph images from backup")
@@ -226,17 +240,18 @@ final class PasscodeThemeStore {
         guard let names = glyphFiles()[key.digit], !names.isEmpty else {
             throw PasscodeThemeError.io("no cached glyph for digit \(key.digit)")
         }
+        guard ensureAccess(log: log) else { throw noCacheError("write") }
         for name in names {
             let path = dir + "/" + name
             var size = glyphSize
-            if let old = (try? Hotd0g.readOptional(path)) ?? nil, let oldImg = UIImage(data: old) {
+            if let oldImg = UIImage(contentsOfFile: path) {
                 size = CGSize(width: oldImg.size.width * oldImg.scale, height: oldImg.size.height * oldImg.scale)
             }
             let rendered = renderGlyph(image, size: size)
             guard let png = rendered.pngData() else {
                 throw PasscodeThemeError.io("PNG encoding failed for digit \(key.digit)")
             }
-            try Hotd0g.writeCreating(path, png)
+            try writeGlyph(png, to: path)
             log("wrote digit \(key.digit) → \(name)")
             FacetLog.shared.append("[passcode] wrote \(name) (\(png.count)B)")
         }
@@ -247,6 +262,17 @@ final class PasscodeThemeStore {
             if let img = images[key.digit] {
                 try applyImage(img, for: key, log: log)
             }
+        }
+    }
+
+    /// Writes a glyph file in place. The cache files already exist, so a plain
+    /// atomic write under the granted Library subtree is enough; if that is
+    /// refused we fall back to the hotd0g create path.
+    private func writeGlyph(_ data: Data, to path: String) throws {
+        do {
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+        } catch {
+            try Hotd0g.writeCreating(path, data)
         }
     }
 
@@ -391,10 +417,13 @@ final class PasscodeThemeStore {
 
     func removeTheme(log: (String) -> Void) throws {
         guard let dir = cacheDir else { throw noCacheError("remove") }
+        guard ensureAccess(log: log) else { throw noCacheError("remove") }
         var count = 0
         for names in glyphFiles().values {
             for name in names {
-                try Hotd0g.remove(dir + "/" + name)
+                let path = dir + "/" + name
+                do { try FileManager.default.removeItem(atPath: path) }
+                catch { try Hotd0g.remove(path) }
                 count += 1
             }
         }
@@ -407,6 +436,7 @@ final class PasscodeThemeStore {
 
     func diagnostics() -> String {
         var lines: [String] = []
+        lines.append("access: \(ensureAccess() ? "granted" : "denied")")
         lines.append("cache: \(cacheDir ?? "not found")")
         if let err = lastDiscoveryError { lines.append("discovery: \(err)") }
         let files = glyphFiles()
