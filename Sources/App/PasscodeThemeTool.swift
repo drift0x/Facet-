@@ -20,6 +20,8 @@ final class PasscodeThemeModel: ObservableObject {
     @Published var alertMessage: String?
     @Published var suggestRespring = false
     @Published var loaded = false
+    @Published var cacheFound = true
+    @Published var diagnostics = ""
 
     private let store = PasscodeThemeStore.shared
 
@@ -30,7 +32,15 @@ final class PasscodeThemeModel: ObservableObject {
     func load() {
         guard !loaded else { return }
         loaded = true
-        images = store.currentImages()
+        refresh()
+    }
+
+    func refresh() {
+        store.resetCachePath()
+        cacheFound = store.cacheDir != nil
+        let current = store.currentImages()
+        for (d, img) in current where pendingImages[d] == nil { images[d] = img }
+        diagnostics = store.diagnostics()
     }
 
     // MARK: Stage a single key
@@ -58,6 +68,7 @@ final class PasscodeThemeModel: ObservableObject {
             appendLog("writing \(pending.count) glyph(s)…")
             try store.applyImages(pending, log: { self.appendLog($0) })
             pendingImages = [:]
+            diagnostics = store.diagnostics()
             appendLog("done ✓")
             busy = false
             alertMessage = L("Theme applied! Refresh SpringBoard to see the changes.")
@@ -84,6 +95,7 @@ final class PasscodeThemeModel: ObservableObject {
             }
             pendingImages = [:]
             images = store.currentImages()
+            diagnostics = store.diagnostics()
             busy = false
             alertMessage = L("Original keypad restored. Refresh SpringBoard to see the changes.")
             suggestRespring = true
@@ -154,6 +166,18 @@ struct PasscodeThemeTool: View {
                 Text(L("Tap a key to change its glyph. Changes are staged until you tap Apply."))
             }
 
+            if !model.cacheFound {
+                Section {
+                    Label {
+                        Text(L("Keypad cache not found. Lock your iPhone, swipe up to show the passcode keypad, unlock, then tap Retry."))
+                            .font(.subheadline)
+                    } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
+                    Button(L("Retry")) { model.refresh() }
+                }
+            }
+
             Section(L("Theme")) {
                 Button {
                     showImporter = true
@@ -180,6 +204,15 @@ struct PasscodeThemeTool: View {
                     Label(L("Restore Original Keypad"), systemImage: "arrow.uturn.backward")
                 }
                 .disabled(model.busy)
+            }
+
+            Section {
+                DisclosureGroup(L("Diagnostics")) {
+                    Text(model.diagnostics)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
             }
         }
         .navigationTitle(L("Passcode Theme"))

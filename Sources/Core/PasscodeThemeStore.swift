@@ -80,54 +80,95 @@ final class PasscodeThemeStore {
 
     // MARK: - TelephonyUI cache discovery
 
-    /// Finds the TelephonyUI-N cache directory. The version number varies by iOS
-    /// release (7 on iOS 12–15, 8 on iOS 16, 9 on iOS 17, 10 on iOS 18+).
-    /// We probe from highest to lowest until we find one that exists.
-    private static let cacheBase = "/private/var/mobile/Library/Caches"
+    /// The keypad glyph cache lives in a folder named like `TelephonyUI-<n>` under
+    /// Caches. The number changes between iOS releases, and the folder is only
+    /// created after the passcode keypad has been shown, so we list Caches and
+    /// take whatever TelephonyUI folder is there (same approach as Cowabunga).
+    private static let libraryRoot = "/private/var/mobile/Library"
+    private static let cacheBases = ["/private/var/mobile/Library/Caches", "/var/mobile/Library/Caches"]
 
     private var resolvedCacheDir: String?
+    private(set) var lastDiscoveryError: String?
 
     var cacheDir: String? {
         if let dir = resolvedCacheDir { return dir }
-        do {
-            try Hotd0g.grant(Self.cacheBase)
-        } catch {
-            FacetLog.shared.append("[passcode] grant Caches failed: \(error.localizedDescription)")
-            return nil
-        }
-        // Probe TelephonyUI-10 down to TelephonyUI-7
-        for version in stride(from: 14, through: 7, by: -1) {
-            let candidate = Self.cacheBase + "/TelephonyUI-\(version)"
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir), isDir.boolValue {
-                resolvedCacheDir = candidate
-                FacetLog.shared.append("[passcode] found cache: TelephonyUI-\(version)")
-                return candidate
+        // Same grant root PlistStore uses; fall back to Caches itself.
+        try? Hotd0g.grant(Self.libraryRoot)
+        try? Hotd0g.grant(Self.cacheBases[0])
+
+        var errors: [String] = []
+        for base in Self.cacheBases {
+            do {
+                let names = try FileManager.default.contentsOfDirectory(atPath: base)
+                let matches = names.filter { $0.contains("TelephonyUI") }
+                    .sorted { Self.version(of: $0) > Self.version(of: $1) }
+                if let best = matches.first {
+                    let dir = base + "/" + best
+                    try? Hotd0g.grant(dir)
+                    resolvedCacheDir = dir
+                    lastDiscoveryError = nil
+                    FacetLog.shared.append("[passcode] found cache: \(dir) (\(matches.joined(separator: ", ")))")
+                    return dir
+                }
+                errors.append("\(base): no TelephonyUI folder among \(names.count) entries")
+            } catch {
+                errors.append("\(base): \(error.localizedDescription)")
             }
         }
-        FacetLog.shared.append("[passcode] no TelephonyUI cache directory found")
+        lastDiscoveryError = errors.joined(separator: "; ")
+        FacetLog.shared.append("[passcode] cache discovery failed: \(lastDiscoveryError ?? "")")
         return nil
     }
 
-    /// Invalidate the cached path (e.g. after a restore or on retry).
+    private static func version(of name: String) -> Int {
+        Int(name.split(separator: "-").last.map(String.init) ?? "") ?? 0
+    }
+
     func resetCachePath() { resolvedCacheDir = nil }
+
+    private func noCacheError(_ action: String) -> PasscodeThemeError {
+        .noCache(L("open the passcode screen on your Lock Screen once, then try again") + " (\(action))"
+                 + (lastDiscoveryError.map { " — " + $0 } ?? ""))
+    }
+
+    // MARK: - Glyph file mapping
+
+    /// Maps each digit to the glyph files for it in the cache. Files are matched
+    /// by "-<digit>-" in their name (e.g. "en-2-A B C--white.png"), so we never
+    /// depend on exact dash characters or locale prefixes.
+    func glyphFiles() -> [Int: [String]] {
+        guard let dir = cacheDir,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir) else { return [:] }
+        var map: [Int: [String]] = [:]
+        for name in names where name.lowercased().hasSuffix(".png") {
+            for digit in 0...9 where name.contains("-\(digit)-") {
+                map[digit, default: []].append(name)
+            }
+        }
+        for k in map.keys { map[k]?.sort { a, b in
+            // Prefer non-mask, "white" variants first for previews.
+            let sa = (a.contains("mask") ? 1 : 0), sb = (b.contains("mask") ? 1 : 0)
+            return sa != sb ? sa < sb : a < b
+        } }
+        return map
+    }
 
     // MARK: - Read current glyphs
 
-    /// Returns the current glyph image for a digit, or nil if the cache file is absent.
     func currentImage(for key: PasscodeKey) -> UIImage? {
-        guard let dir = cacheDir else { return nil }
-        let path = dir + "/" + key.filename
-        guard let data = (try? Hotd0g.readOptional(path)) ?? nil else { return nil }
+        guard let dir = cacheDir, let name = glyphFiles()[key.digit]?.first else { return nil }
+        guard let data = (try? Hotd0g.readOptional(dir + "/" + name)) ?? nil else { return nil }
         return UIImage(data: data)
     }
 
-    /// Returns all current glyph images keyed by digit.
     func currentImages() -> [Int: UIImage] {
+        guard let dir = cacheDir else { return [:] }
         var result: [Int: UIImage] = [:]
-        for key in PasscodeKeypad.keys {
-            if let img = currentImage(for: key) {
-                result[key.digit] = img
+        for (digit, names) in glyphFiles() {
+            if let name = names.first,
+               let data = (try? Hotd0g.readOptional(dir + "/" + name)) ?? nil,
+               let img = UIImage(data: data) {
+                result[digit] = img
             }
         }
         return result
@@ -141,76 +182,66 @@ final class PasscodeThemeStore {
     }
 
     var hasBackup: Bool {
-        FileManager.default.fileExists(atPath: backupURL.path)
+        let items = (try? FileManager.default.contentsOfDirectory(atPath: backupURL.path)) ?? []
+        return !items.isEmpty
     }
 
-    /// Backs up the current set of keypad images before we overwrite them.
     func backupCurrentImages(log: (String) -> Void) throws {
-        guard let dir = cacheDir else {
-            throw PasscodeThemeError.noCache("cannot backup")
-        }
+        guard let dir = cacheDir else { throw noCacheError("backup") }
         let url = backupURL
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         var count = 0
-        for key in PasscodeKeypad.keys {
-            let src = dir + "/" + key.filename
-            if let data = try Hotd0g.readOptional(src) {
-                try data.write(to: url.appendingPathComponent(key.filename), options: .atomic)
-                count += 1
+        for names in glyphFiles().values {
+            for name in names {
+                if let data = try Hotd0g.readOptional(dir + "/" + name) {
+                    try data.write(to: url.appendingPathComponent(name), options: .atomic)
+                    count += 1
+                }
             }
         }
         log("backed up \(count) glyph images")
         FacetLog.shared.append("[passcode] backed up \(count) glyph images")
     }
 
-    /// Restores the original keypad images from backup.
     func restoreBackup(log: (String) -> Void) throws {
-        guard let dir = cacheDir else {
-            throw PasscodeThemeError.noCache("cannot restore")
-        }
-        let url = backupURL
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            throw PasscodeThemeError.io("no backup found")
-        }
-        try Hotd0g.grant(dir)
+        guard let dir = cacheDir else { throw noCacheError("restore") }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: backupURL.path)) ?? []
+        guard !names.isEmpty else { throw PasscodeThemeError.io("no backup found") }
         var count = 0
-        for key in PasscodeKeypad.keys {
-            let backupFile = url.appendingPathComponent(key.filename)
-            if FileManager.default.fileExists(atPath: backupFile.path) {
-                let data = try Data(contentsOf: backupFile)
-                let dest = dir + "/" + key.filename
-                try Hotd0g.writeCreating(dest, data)
-                count += 1
-            }
+        for name in names where name.lowercased().hasSuffix(".png") {
+            let data = try Data(contentsOf: backupURL.appendingPathComponent(name))
+            try Hotd0g.writeCreating(dir + "/" + name, data)
+            count += 1
         }
         log("restored \(count) glyph images from backup")
         FacetLog.shared.append("[passcode] restored \(count) glyph images")
     }
 
-    // MARK: - Apply single image
+    // MARK: - Apply
 
-    /// Renders a UIImage to the correct glyph PNG size and writes it to the cache.
-    @discardableResult
-    func applyImage(_ image: UIImage, for key: PasscodeKey, log: (String) -> Void) throws -> Data {
-        guard let dir = cacheDir else {
-            throw PasscodeThemeError.noCache("cannot write")
+    /// Writes the glyph over every cached file for that digit, keeping each
+    /// file's original pixel size so the keypad layout doesn't shift.
+    func applyImage(_ image: UIImage, for key: PasscodeKey, log: (String) -> Void) throws {
+        guard let dir = cacheDir else { throw noCacheError("write") }
+        guard let names = glyphFiles()[key.digit], !names.isEmpty else {
+            throw PasscodeThemeError.io("no cached glyph for digit \(key.digit)")
         }
-        try Hotd0g.grant(dir)
-
-        let size = glyphSize
-        let rendered = renderGlyph(image, size: size)
-        guard let png = rendered.pngData() else {
-            throw PasscodeThemeError.io("PNG encoding failed for digit \(key.digit)")
+        for name in names {
+            let path = dir + "/" + name
+            var size = glyphSize
+            if let old = (try? Hotd0g.readOptional(path)) ?? nil, let oldImg = UIImage(data: old) {
+                size = CGSize(width: oldImg.size.width * oldImg.scale, height: oldImg.size.height * oldImg.scale)
+            }
+            let rendered = renderGlyph(image, size: size)
+            guard let png = rendered.pngData() else {
+                throw PasscodeThemeError.io("PNG encoding failed for digit \(key.digit)")
+            }
+            try Hotd0g.writeCreating(path, png)
+            log("wrote digit \(key.digit) → \(name)")
+            FacetLog.shared.append("[passcode] wrote \(name) (\(png.count)B)")
         }
-
-        let dest = dir + "/" + key.filename
-        try Hotd0g.writeCreating(dest, png)
-        log("wrote digit \(key.digit) (\(png.count) bytes)")
-        FacetLog.shared.append("[passcode] wrote \(key.filename) (\(png.count)B)")
-        return png
     }
 
-    /// Apply a full set of images (keyed by digit 0–9).
     func applyImages(_ images: [Int: UIImage], log: (String) -> Void) throws {
         for key in PasscodeKeypad.keys {
             if let img = images[key.digit] {
@@ -308,7 +339,10 @@ final class PasscodeThemeStore {
 
     /// Renders an image into a circle-clipped, correctly sized glyph PNG.
     func renderGlyph(_ source: UIImage, size: CGSize) -> UIImage {
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
             let rect = CGRect(origin: .zero, size: size)
             // Fill transparent
@@ -331,7 +365,10 @@ final class PasscodeThemeStore {
 
     /// Renders a text glyph (emoji or short text) as a white-on-clear image.
     func renderTextGlyph(_ text: String, size: CGSize) -> UIImage {
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { ctx in
             let rect = CGRect(origin: .zero, size: size)
             ctx.cgContext.clear(rect)
@@ -352,20 +389,16 @@ final class PasscodeThemeStore {
 
     // MARK: - Remove theme (delete cache so system regenerates defaults)
 
-    /// Removes all custom keypad images so the system regenerates its defaults.
     func removeTheme(log: (String) -> Void) throws {
-        guard let dir = cacheDir else {
-            throw PasscodeThemeError.noCache("cannot remove")
-        }
-        try Hotd0g.grant(dir)
+        guard let dir = cacheDir else { throw noCacheError("remove") }
         var count = 0
-        for key in PasscodeKeypad.keys {
-            let path = dir + "/" + key.filename
-            if ((try? Hotd0g.readOptional(path)) ?? nil) != nil {
-                try Hotd0g.remove(path)
+        for names in glyphFiles().values {
+            for name in names {
+                try Hotd0g.remove(dir + "/" + name)
                 count += 1
             }
         }
+        resetCachePath()
         log("removed \(count) glyph images (system will regenerate defaults)")
         FacetLog.shared.append("[passcode] removed \(count) cached glyphs")
     }
@@ -375,21 +408,12 @@ final class PasscodeThemeStore {
     func diagnostics() -> String {
         var lines: [String] = []
         lines.append("cache: \(cacheDir ?? "not found")")
-        if let dir = cacheDir {
-            let files = (try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []
-            let pngs = files.filter { $0.hasSuffix(".png") }
-            lines.append("files: \(files.count) total, \(pngs.count) PNGs")
-            for key in PasscodeKeypad.keys {
-                let path = dir + "/" + key.filename
-                if let data = (try? Hotd0g.readOptional(path)) ?? nil {
-                    lines.append("  \(key.filename): \(data.count)B")
-                } else {
-                    lines.append("  \(key.filename): absent")
-                }
-            }
+        if let err = lastDiscoveryError { lines.append("discovery: \(err)") }
+        let files = glyphFiles()
+        for digit in 0...9 {
+            lines.append("  \(digit): \(files[digit]?.joined(separator: ", ") ?? "none")")
         }
         lines.append("backup: \(hasBackup ? "yes" : "no")")
-        lines.append("glyph size: \(Int(glyphSize.width))×\(Int(glyphSize.height))")
         return lines.joined(separator: "\n")
     }
 }
