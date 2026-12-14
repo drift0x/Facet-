@@ -6,6 +6,7 @@
 
 import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - View model
 
@@ -52,10 +53,10 @@ final class PasscodeThemeModel: ObservableObject {
             // Backup first if we haven't already
             if !store.hasBackup {
                 appendLog("backing up originals…")
-                try store.backupCurrentImages(log: { [weak self] s in self?.appendLog(s) })
+                try store.backupCurrentImages(log: { self.appendLog($0) })
             }
             appendLog("writing \(pending.count) glyph(s)…")
-            try store.applyImages(pending, log: { [weak self] s in self?.appendLog(s) })
+            try store.applyImages(pending, log: { self.appendLog($0) })
             pendingImages = [:]
             appendLog("done ✓")
             busy = false
@@ -77,9 +78,9 @@ final class PasscodeThemeModel: ObservableObject {
 
         do {
             if store.hasBackup {
-                try store.restoreBackup(log: { [weak self] s in self?.appendLog(s) })
+                try store.restoreBackup(log: { self.appendLog($0) })
             } else {
-                try store.removeTheme(log: { [weak self] s in self?.appendLog(s) })
+                try store.removeTheme(log: { self.appendLog($0) })
             }
             pendingImages = [:]
             images = store.currentImages()
@@ -101,7 +102,7 @@ final class PasscodeThemeModel: ObservableObject {
         log = []
 
         do {
-            let imported = try store.importPassthm(at: url, log: { [weak self] s in self?.appendLog(s) })
+            let imported = try store.importPassthm(at: url, log: { self.appendLog($0) })
             for (digit, img) in imported {
                 pendingImages[digit] = img
                 images[digit] = img
@@ -136,14 +137,14 @@ final class PasscodeThemeModel: ObservableObject {
 struct PasscodeThemeTool: View {
     @StateObject private var model = PasscodeThemeModel()
     @EnvironmentObject private var app: AppModel
-    @State private var editingDigit: Int?
+    @State private var editingKey: EditingKey?
     @State private var showImporter = false
 
     var body: some View {
         List {
             Section {
                 KeypadPreview(images: model.images, pendingDigits: Set(model.pendingImages.keys)) { digit in
-                    editingDigit = digit
+                    editingKey = EditingKey(digit: digit)
                 }
                 .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16))
                 .listRowBackground(Color.clear)
@@ -193,8 +194,8 @@ struct PasscodeThemeTool: View {
         .task { model.load() }
         .overlay { if model.busy { BusyOverlay(title: model.busyTitle, log: model.log) } }
         .animation(.easeInOut(duration: 0.18), value: model.busy)
-        .sheet(item: $editingDigit) { digit in
-            KeyEditorSheet(digit: digit, model: model)
+        .sheet(item: $editingKey) { item in
+            KeyEditorSheet(digit: item.digit, model: model)
         }
         .fileImporter(
             isPresented: $showImporter,
@@ -226,8 +227,9 @@ struct PasscodeThemeTool: View {
 
 // MARK: - Int: Identifiable for sheet binding
 
-extension Int: @retroactive Identifiable {
-    public var id: Int { self }
+struct EditingKey: Identifiable {
+    let digit: Int
+    var id: Int { digit }
 }
 
 // MARK: - Keypad preview grid
@@ -386,7 +388,7 @@ private struct KeyEditorSheet: View {
                         Button(role: .destructive) {
                             model.pendingImages.removeValue(forKey: digit)
                             // Reload original
-                            if let original = PasscodeThemeStore.shared.currentImage(for: PasscodeKeypad.keys.first(where: { $0.digit == digit })!) {
+                            if let k = PasscodeKeypad.key(for: digit), let original = PasscodeThemeStore.shared.currentImage(for: k) {
                                 model.images[digit] = original
                             } else {
                                 model.images.removeValue(forKey: digit)
@@ -404,7 +406,7 @@ private struct KeyEditorSheet: View {
                     Button(L("Done")) { dismiss() }
                 }
             }
-            .onChange(of: selectedItem) { _, item in
+            .onChange(of: selectedItem) { item in
                 guard let item else { return }
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self),

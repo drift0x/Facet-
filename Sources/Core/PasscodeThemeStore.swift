@@ -12,6 +12,7 @@
 //  stock iOS 16–27 without SparseRestore or BookRestore.
 //
 
+import Compression
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
@@ -117,8 +118,8 @@ final class PasscodeThemeStore {
     func currentImage(for key: PasscodeKey) -> UIImage? {
         guard let dir = cacheDir else { return nil }
         let path = dir + "/" + key.filename
-        guard let data = try? Hotd0g.readOptional(path), let d = data else { return nil }
-        return UIImage(data: d)
+        guard let data = (try? Hotd0g.readOptional(path)) ?? nil else { return nil }
+        return UIImage(data: data)
     }
 
     /// Returns all current glyph images keyed by digit.
@@ -153,8 +154,8 @@ final class PasscodeThemeStore {
         var count = 0
         for key in PasscodeKeypad.keys {
             let src = dir + "/" + key.filename
-            if let data = try Hotd0g.readOptional(src), let d = data {
-                try d.write(to: url.appendingPathComponent(key.filename), options: .atomic)
+            if let data = try Hotd0g.readOptional(src) {
+                try data.write(to: url.appendingPathComponent(key.filename), options: .atomic)
                 count += 1
             }
         }
@@ -220,69 +221,30 @@ final class PasscodeThemeStore {
 
     // MARK: - .passthm import
 
-    /// Imports a `.passthm` (ZIP) or `.zip` theme archive. These contain PNG files
-    /// following the TelephonyUI naming convention, often inside a subdirectory.
+    /// Imports a `.passthm` or `.zip` theme archive. These are ZIPs of PNGs that
+    /// follow the TelephonyUI naming convention, often inside a subdirectory.
     func importPassthm(at url: URL, log: (String) -> Void) throws -> [Int: UIImage] {
-        let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("facet-passthm-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: tmp) }
-        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-        // Unzip using ditto (available on iOS)
-        let src = url.startAccessingSecurityScopedResource() ? url : url
-        defer { url.stopAccessingSecurityScopedResource() }
+        let data = try Data(contentsOf: url)
+        let entries = try MiniZip.entries(in: data)
+        log("archive has \(entries.count) entries")
 
-        let data = try Data(contentsOf: src)
-        let zipPath = tmp.appendingPathComponent("theme.zip")
-        try data.write(to: zipPath)
-
-        let extractDir = tmp.appendingPathComponent("extracted")
-        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
-
-        // Use Foundation's built-in ZIP handling or shell out
-        let proc = Process()
-        // On iOS we don't have Process; use a manual unzip approach
-        // We'll use a simple ZIP reader instead
-        let images = try unzipAndFindGlyphs(zipData: data, extractDir: extractDir, log: log)
-
-        guard !images.isEmpty else {
+        var result: [Int: UIImage] = [:]
+        for entry in entries {
+            let name = (entry.name as NSString).lastPathComponent
+            guard name.lowercased().hasSuffix(".png"), !entry.name.contains("__MACOSX"),
+                  let digit = matchDigitFromFilename(name),
+                  let png = try? MiniZip.extract(entry, from: data),
+                  let image = UIImage(data: png) else { continue }
+            result[digit] = image
+        }
+        guard !result.isEmpty else {
             throw PasscodeThemeError.invalidTheme("no valid keypad images found in archive")
         }
-
-        log("found \(images.count) keypad images in theme")
-        return images
-    }
-
-    /// Minimal ZIP extraction that finds TelephonyUI-compatible PNGs.
-    /// Looks for files matching the `en-{digit}` naming pattern or plain digit names.
-    private func unzipAndFindGlyphs(zipData: Data, extractDir: URL, log: (String) -> Void) throws -> [Int: UIImage] {
-        // Write zip and extract with FileManager (iOS 16+)
-        let zipURL = extractDir.appendingPathComponent("theme.zip")
-        try zipData.write(to: zipURL)
-
-        // Try unzipping with /usr/bin/unzip or ditto
-        let outDir = extractDir.appendingPathComponent("out")
-        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
-
-        // iOS ships /usr/bin/unzip on jailed devices too (via Archive Utility)
-        // but it may not be available. Fall back to manual enumeration.
-        if let extracted = try? shellUnzip(zipURL, to: outDir) {
-            return extracted
-        }
-
-        // Fallback: try treating .passthm as a directory of PNGs already
-        log("ZIP extraction unavailable; trying direct PNG scan")
-        return [:]
-    }
-
-    private func shellUnzip(_ zip: URL, to dir: URL) throws -> [Int: UIImage]? {
-        // On iOS, we can use NSFileCoordinator or just enumerate a known structure.
-        // .passthm files are simple ZIPs with PNGs at root or one level deep.
-        // We'll use a minimal approach: try reading with ZIPFoundation-style logic.
-
-        // Since we can't shell out on sandboxed iOS, use the Archive approach.
-        // For now, provide a manual scan for already-extracted or flat ZIP contents.
-        return nil
+        log("found \(result.count) keypad images in theme")
+        return result
     }
 
     /// Scans a directory (recursively) for keypad glyph PNGs.
@@ -399,7 +361,7 @@ final class PasscodeThemeStore {
         var count = 0
         for key in PasscodeKeypad.keys {
             let path = dir + "/" + key.filename
-            if let _ = try? Hotd0g.readOptional(path) {
+            if ((try? Hotd0g.readOptional(path)) ?? nil) != nil {
                 try Hotd0g.remove(path)
                 count += 1
             }
@@ -419,8 +381,8 @@ final class PasscodeThemeStore {
             lines.append("files: \(files.count) total, \(pngs.count) PNGs")
             for key in PasscodeKeypad.keys {
                 let path = dir + "/" + key.filename
-                if let data = try? Hotd0g.readOptional(path), let d = data {
-                    lines.append("  \(key.filename): \(d.count)B")
+                if let data = (try? Hotd0g.readOptional(path)) ?? nil {
+                    lines.append("  \(key.filename): \(data.count)B")
                 } else {
                     lines.append("  \(key.filename): absent")
                 }
@@ -429,5 +391,92 @@ final class PasscodeThemeStore {
         lines.append("backup: \(hasBackup ? "yes" : "no")")
         lines.append("glyph size: \(Int(glyphSize.width))×\(Int(glyphSize.height))")
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Minimal ZIP reader (stored + deflate) for .passthm archives
+
+enum MiniZip {
+    struct Entry {
+        let name: String
+        let method: UInt16
+        let compressedSize: Int
+        let uncompressedSize: Int
+        let localHeaderOffset: Int
+    }
+
+    private static func u16(_ d: Data, _ o: Int) -> UInt16 {
+        UInt16(d[d.startIndex + o]) | UInt16(d[d.startIndex + o + 1]) << 8
+    }
+    private static func u32(_ d: Data, _ o: Int) -> UInt32 {
+        UInt32(u16(d, o)) | UInt32(u16(d, o + 2)) << 16
+    }
+
+    static func entries(in d: Data) throws -> [Entry] {
+        // Find End Of Central Directory record (scan backwards).
+        guard d.count >= 22 else { throw PasscodeThemeError.invalidTheme("not a ZIP archive") }
+        var eocd = -1
+        var i = d.count - 22
+        let floor = max(0, d.count - 22 - 65_535)
+        while i >= floor {
+            if u32(d, i) == 0x06054b50 { eocd = i; break }
+            i -= 1
+        }
+        guard eocd >= 0 else { throw PasscodeThemeError.invalidTheme("not a ZIP archive") }
+        let count = Int(u16(d, eocd + 10))
+        var p = Int(u32(d, eocd + 16))
+        var out: [Entry] = []
+        for _ in 0..<count {
+            guard p + 46 <= d.count, u32(d, p) == 0x02014b50 else { break }
+            let method = u16(d, p + 10)
+            let csize = Int(u32(d, p + 20))
+            let usize = Int(u32(d, p + 24))
+            let nlen = Int(u16(d, p + 28))
+            let xlen = Int(u16(d, p + 30))
+            let clen = Int(u16(d, p + 32))
+            let off = Int(u32(d, p + 42))
+            guard p + 46 + nlen <= d.count else { break }
+            let nameData = d.subdata(in: (d.startIndex + p + 46)..<(d.startIndex + p + 46 + nlen))
+            let name = String(data: nameData, encoding: .utf8)
+                ?? String(data: nameData, encoding: .isoLatin1) ?? ""
+            out.append(Entry(name: name, method: method, compressedSize: csize,
+                             uncompressedSize: usize, localHeaderOffset: off))
+            p += 46 + nlen + xlen + clen
+        }
+        return out
+    }
+
+    static func extract(_ e: Entry, from d: Data) throws -> Data {
+        let h = e.localHeaderOffset
+        guard h + 30 <= d.count, u32(d, h) == 0x04034b50 else {
+            throw PasscodeThemeError.invalidTheme("bad local header")
+        }
+        let start = h + 30 + Int(u16(d, h + 26)) + Int(u16(d, h + 28))
+        guard start + e.compressedSize <= d.count else {
+            throw PasscodeThemeError.invalidTheme("truncated entry")
+        }
+        let raw = d.subdata(in: (d.startIndex + start)..<(d.startIndex + start + e.compressedSize))
+        switch e.method {
+        case 0: return raw
+        case 8: return try inflate(raw, expected: e.uncompressedSize)
+        default: throw PasscodeThemeError.invalidTheme("unsupported compression \(e.method)")
+        }
+    }
+
+    /// Raw DEFLATE decode via Apple's Compression framework (COMPRESSION_ZLIB is raw deflate).
+    private static func inflate(_ src: Data, expected: Int) throws -> Data {
+        let capacity = max(expected, 1)
+        var dst = Data(count: capacity)
+        let n = dst.withUnsafeMutableBytes { dp -> Int in
+            src.withUnsafeBytes { sp -> Int in
+                compression_decode_buffer(
+                    dp.bindMemory(to: UInt8.self).baseAddress!, capacity,
+                    sp.bindMemory(to: UInt8.self).baseAddress!, src.count,
+                    nil, COMPRESSION_ZLIB)
+            }
+        }
+        guard n > 0 else { throw PasscodeThemeError.invalidTheme("inflate failed") }
+        dst.count = n
+        return dst
     }
 }

@@ -45,6 +45,7 @@
 		AFD4A92BC85BF1E4F412A0E9 /* StatusBarArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 316DF35F220A66DDD766E1FE /* StatusBarArchive.swift */; };
 		AFE01190261A73C02723E6C4 /* BackupsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46EAB6B5AE9ACBB39B983422 /* BackupsView.swift */; };
 		B7881E8E635E897D1D715D1A /* PlistStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BD7E05733642CF9D53C6AAC /* PlistStore.swift */; };
+		A1C0DE0000000000000000A1 /* PasscodeThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000000000F1 /* PasscodeThemeStore.swift */; };
 		B8EEBCC5B59155CAA2F743F6 /* StatusBarTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73D28630E1D6DECD785C8F68 /* StatusBarTool.swift */; };
 		BAC798C3B1DCEBF18E65975D /* Hotd0gShim.m in Sources */ = {isa = PBXBuildFile; fileRef = 5C6EF8D3FCB244417293861E /* Hotd0gShim.m */; };
 		DB659D508F2B9C117B4C8DB6 /* BadgeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2C9C63BEF70B3C9C2B8B5B6 /* BadgeIntents.swift */; };
@@ -52,6 +53,7 @@
 		F4B253B0E1F392BE017EE6C8 /* CardFaceApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FAB3559AB916A55DA21977 /* CardFaceApp.swift */; };
 		FBCE17F9C8789A9E5C362F75 /* FacetLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EAE9425FC10390CBDDA72A4 /* FacetLog.swift */; };
 		FC00280B7C1164BB3FBD555B /* SpringBoardTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = D624DD5F6D8E7691A16B7DEC /* SpringBoardTool.swift */; };
+		A1C0DE0000000000000000A2 /* PasscodeThemeTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE0000000000000000F2 /* PasscodeThemeTool.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -84,6 +86,7 @@
 		1097748D7EC9B75715A7F8D0 /* ToneStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToneStore.swift; sourceTree = "<group>"; };
 		11A4351731107830CE5A1F05 /* IconThemeTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconThemeTool.swift; sourceTree = "<group>"; };
 		1BD7E05733642CF9D53C6AAC /* PlistStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlistStore.swift; sourceTree = "<group>"; };
+		A1C0DE0000000000000000F1 /* PasscodeThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasscodeThemeStore.swift; sourceTree = "<group>"; };
 		1C9EA04BB9ED402D14A5280A /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		1E22F74BC6AD00DF4280A611 /* Hotd0g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Hotd0g.swift; sourceTree = "<group>"; };
 		22685379EE3C1188ED09086D /* WelcomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WelcomeView.swift; sourceTree = "<group>"; };
@@ -122,6 +125,7 @@
 		D2B94EA1AEA4E57A9F2AF677 /* BadgeTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BadgeTool.swift; sourceTree = "<group>"; };
 		D5F85CFBBD495F765805E1BF /* FacetWidgets.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = FacetWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		D624DD5F6D8E7691A16B7DEC /* SpringBoardTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpringBoardTool.swift; sourceTree = "<group>"; };
+		A1C0DE0000000000000000F2 /* PasscodeThemeTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasscodeThemeTool.swift; sourceTree = "<group>"; };
 		D88C1E3ABA103C55B79D2CFD /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/Localizable.strings"; sourceTree = "<group>"; };
 		DE98B3D6F973884B75323BBF /* StatusBar.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = StatusBar.m; sourceTree = "<group>"; };
 		E5CE4760FCE12B3150EE74BE /* TemporaryExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemporaryExport.swift; sourceTree = "<group>"; };
@@ -140,6 +144,7 @@
 				1E22F74BC6AD00DF4280A611 /* Hotd0g.swift */,
 				3563C1EE5E564BFBB502268E /* IconThemeStore.swift */,
 				1BD7E05733642CF9D53C6AAC /* PlistStore.swift */,
+				A1C0DE0000000000000000F1 /* PasscodeThemeStore.swift */,
 				C685D06B7397B3980BE30198 /* Skins.swift */,
 				2A322D1426AB51228171DA31 /* SpringBoard.swift */,
 				316DF35F220A66DDD766E1FE /* StatusBarArchive.swift */,
@@ -211,6 +216,7 @@
 				B796EC12462A1529BB2971AB /* NeoSpringView.swift */,
 				C9D4428F6890FF02E2A89F88 /* RootView.swift */,
 				D624DD5F6D8E7691A16B7DEC /* SpringBoardTool.swift */,
+				A1C0DE0000000000000000F2 /* PasscodeThemeTool.swift */,
 				73D28630E1D6DECD785C8F68 /* StatusBarTool.swift */,
 				E5CE4760FCE12B3150EE74BE /* TemporaryExport.swift */,
 				BCB932D92C6B23078511B896 /* ToolsView.swift */,
@@ -382,10 +388,12 @@
 				617FA485030F4D94CC33649E /* IconThemeTool.swift in Sources */,
 				43345A762779060650005602 /* NeoSpringView.swift in Sources */,
 				B7881E8E635E897D1D715D1A /* PlistStore.swift in Sources */,
+				A1C0DE0000000000000000A1 /* PasscodeThemeStore.swift in Sources */,
 				5BDABB6123F82D589814D421 /* RootView.swift in Sources */,
 				53B27E2918EC7DCE947FB7F7 /* Skins.swift in Sources */,
 				594FFE25C3978B00760E2888 /* SpringBoard.swift in Sources */,
 				FC00280B7C1164BB3FBD555B /* SpringBoardTool.swift in Sources */,
+				A1C0DE0000000000000000A2 /* PasscodeThemeTool.swift in Sources */,
 				296489728F3CF7592698760E /* StatusBar.m in Sources */,
 				AFD4A92BC85BF1E4F412A0E9 /* StatusBarArchive.swift in Sources */,
 				2E85C5362314676F4E50A8EA /* StatusBarStore.swift in Sources */,
